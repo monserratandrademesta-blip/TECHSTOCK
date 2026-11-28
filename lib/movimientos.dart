@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import 'inventario.dart';
 import 'inicio.dart';
 import 'historial.dart';
@@ -23,6 +24,7 @@ class MovimientosScreen extends StatefulWidget {
 
 class _MovimientosScreenState extends State<MovimientosScreen> {
   bool esEntrada = true;
+  bool guardando = false;
   int cantidad = 1;
 
   final referenciaController = TextEditingController();
@@ -47,8 +49,7 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
         orElse: () => productos.first,
       );
 
-      costoController.text =
-          productoSeleccionado.precio.toStringAsFixed(2);
+      costoController.text = productoSeleccionado.precio.toStringAsFixed(2);
     }
   }
 
@@ -104,43 +105,83 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
             child: const Text('Cancelar'),
           ),
           ElevatedButton(
-            onPressed: () {
-              try {
-                final movimiento =
-                    InventarioRepositorio.registrarMovimiento(
-                  producto: productoSeleccionado,
-                  esEntrada: esEntrada,
-                  cantidad: cantidad,
-                  costoUnitario: costo,
-                  responsable: widget.nombreResponsable,
-                  referencia: referenciaController.text,
-                  destino: proveedor,
-                  notas: notasController.text,
-                );
+            onPressed: guardando
+                ? null
+                : () async {
+                    if (guardando) return;
 
-                Navigator.pop(dialogContext);
+                    setState(() => guardando = true);
 
-                setState(() {
-                  cantidad = 1;
-                  referenciaController.clear();
-                  notasController.clear();
-                  proveedor =
-                      esEntrada ? 'Apple Direct' : 'Venta en tienda';
-                });
+                    try {
+                      final movimiento =
+                          await InventarioRepositorio.registrarMovimiento(
+                            producto: productoSeleccionado,
+                            esEntrada: esEntrada,
+                            cantidad: cantidad,
+                            costoUnitario: costo,
+                            responsable: widget.nombreResponsable,
+                            referencia: referenciaController.text,
+                            destino: proveedor,
+                            notas: notasController.text,
+                          );
 
-                _mensaje(
-                  '${movimiento.folio} registrado correctamente. '
-                  'Nuevo stock: ${movimiento.stockNuevo} unidades.',
-                );
-              } on ArgumentError catch (e) {
-                Navigator.pop(dialogContext);
-                _mensaje(e.message.toString());
-              } on StateError catch (e) {
-                Navigator.pop(dialogContext);
-                _mensaje(e.message);
-              }
-            },
-            child: const Text('Confirmar'),
+                      if (!mounted) return;
+
+                      if (Navigator.canPop(dialogContext)) {
+                        Navigator.pop(dialogContext);
+                      }
+
+                      setState(() {
+                        cantidad = 1;
+                        referenciaController.clear();
+                        notasController.clear();
+                        proveedor = esEntrada
+                            ? 'Apple Direct'
+                            : 'Venta en tienda';
+                        guardando = false;
+                      });
+
+                      _mensaje(
+                        '${movimiento.folio} registrado correctamente. '
+                        'Nuevo stock: ${movimiento.stockNuevo} unidades.',
+                      );
+                    } on ArgumentError catch (e) {
+                      if (!mounted) return;
+                      if (Navigator.canPop(dialogContext)) {
+                        Navigator.pop(dialogContext);
+                      }
+                      setState(() => guardando = false);
+                      _mensaje(e.message.toString());
+                    } on StateError catch (e) {
+                      if (!mounted) return;
+                      if (Navigator.canPop(dialogContext)) {
+                        Navigator.pop(dialogContext);
+                      }
+                      setState(() => guardando = false);
+                      _mensaje(e.message);
+                    } on ApiException catch (e) {
+                      if (!mounted) return;
+                      if (Navigator.canPop(dialogContext)) {
+                        Navigator.pop(dialogContext);
+                      }
+                      setState(() => guardando = false);
+                      _mensaje(e.toString());
+                    } catch (e) {
+                      if (!mounted) return;
+                      if (Navigator.canPop(dialogContext)) {
+                        Navigator.pop(dialogContext);
+                      }
+                      setState(() => guardando = false);
+                      _mensaje('No se pudo guardar el movimiento: $e');
+                    }
+                  },
+            child: guardando
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('Confirmar'),
           ),
         ],
       ),
@@ -150,16 +191,11 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
   void _mensaje(String texto) {
     if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(texto)),
-    );
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texto)));
   }
 
   void _irA(Widget pantalla) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => pantalla),
-    );
+    Navigator.push(context, MaterialPageRoute(builder: (_) => pantalla));
   }
 
   @override
@@ -172,10 +208,7 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
       appBar: AppBar(
         title: const Text(
           'Movimientos',
-          style: TextStyle(
-            color: azul,
-            fontWeight: FontWeight.bold,
-          ),
+          style: TextStyle(color: azul, fontWeight: FontWeight.bold),
         ),
         backgroundColor: Colors.white,
         iconTheme: const IconThemeData(color: azul),
@@ -192,10 +225,7 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
                 children: [
                   const Text(
                     'Registrar movimiento',
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 7),
                   const Text(
@@ -203,7 +233,6 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
                     style: TextStyle(color: Color(0xFF444653)),
                   ),
                   const SizedBox(height: 22),
-
                   Container(
                     padding: const EdgeInsets.all(5),
                     decoration: BoxDecoration(
@@ -243,12 +272,10 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
                       ],
                     ),
                   ),
-
                   const SizedBox(height: 24),
                   _titulo('Producto seleccionado'),
-
                   DropdownButtonFormField<Producto>(
-                    value: productos.contains(productoSeleccionado)
+                    initialValue: productos.contains(productoSeleccionado)
                         ? productoSeleccionado
                         : productos.first,
                     isExpanded: true,
@@ -256,10 +283,7 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
                     items: productos.map((p) {
                       return DropdownMenuItem(
                         value: p,
-                        child: Text(
-                          p.nombre,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        child: Text(p.nombre, overflow: TextOverflow.ellipsis),
                       );
                     }).toList(),
                     onChanged: (valor) {
@@ -267,15 +291,14 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
                         setState(() {
                           productoSeleccionado = valor;
                           cantidad = 1;
-                          costoController.text =
-                              valor.precio.toStringAsFixed(2);
+                          costoController.text = valor.precio.toStringAsFixed(
+                            2,
+                          );
                         });
                       }
                     },
                   ),
-
                   const SizedBox(height: 12),
-
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(15),
@@ -311,10 +334,8 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
                       ],
                     ),
                   ),
-
                   const SizedBox(height: 23),
                   _titulo('Cantidad de unidades'),
-
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 15,
@@ -354,20 +375,15 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
                               }
                             });
                           },
-                          icon: const Icon(
-                            Icons.add_circle,
-                            color: azul,
-                          ),
+                          icon: const Icon(Icons.add_circle, color: azul),
                         ),
                       ],
                     ),
                   ),
-
                   const SizedBox(height: 23),
                   _titulo(esEntrada ? 'Proveedor' : 'Destino'),
-
                   DropdownButtonFormField<String>(
-                    value: proveedor,
+                    initialValue: proveedor,
                     decoration: _decoracion('Selecciona una opción'),
                     items: const [
                       DropdownMenuItem(
@@ -395,42 +411,31 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
                       }
                     },
                   ),
-
                   const SizedBox(height: 20),
                   _titulo('Referencia del documento'),
-
                   TextField(
                     controller: referenciaController,
                     decoration: _decoracion('Ej. FAC-2026-001'),
                   ),
-
                   const SizedBox(height: 20),
                   _titulo(esEntrada ? 'Costo unitario' : 'Precio unitario'),
-
                   TextField(
                     controller: costoController,
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
                     onChanged: (_) => setState(() {}),
-                    decoration: _decoracion('\$0.00').copyWith(
-                      prefixText: '\$ ',
-                    ),
+                    decoration: _decoracion('\$0.00')
+                        .copyWith(prefixText: '\$ '),
                   ),
-
                   const SizedBox(height: 20),
                   _titulo('Notas adicionales'),
-
                   TextField(
                     controller: notasController,
                     maxLines: 3,
-                    decoration: _decoracion(
-                      'Escribe alguna observación...',
-                    ),
+                    decoration: _decoracion('Escribe alguna observación...'),
                   ),
-
                   const SizedBox(height: 22),
-
                   Container(
                     padding: const EdgeInsets.all(18),
                     decoration: BoxDecoration(
@@ -450,10 +455,7 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
                         const SizedBox(height: 12),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text('Unidades'),
-                            Text('$cantidad'),
-                          ],
+                          children: [const Text('Unidades'), Text('$cantidad')],
                         ),
                         const SizedBox(height: 8),
                         Row(
@@ -490,9 +492,7 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
                       ],
                     ),
                   ),
-
                   const SizedBox(height: 24),
-
                   SizedBox(
                     width: double.infinity,
                     height: 55,
@@ -500,9 +500,7 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
                       onPressed: registrarMovimiento,
                       icon: const Icon(Icons.check_circle_outline),
                       label: Text(
-                        esEntrada
-                            ? 'Confirmar entrada'
-                            : 'Confirmar salida',
+                        esEntrada ? 'Confirmar entrada' : 'Confirmar salida',
                       ),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: azul,
@@ -513,7 +511,6 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
                       ),
                     ),
                   ),
-
                   const SizedBox(height: 30),
                 ],
               ),
@@ -524,10 +521,7 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
         selectedItemColor: azul,
         unselectedItemColor: const Color(0xFF444653),
         items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.dashboard),
-            label: 'Inicio',
-          ),
+          BottomNavigationBarItem(icon: Icon(Icons.dashboard), label: 'Inicio'),
           BottomNavigationBarItem(
             icon: Icon(Icons.inventory),
             label: 'Inventario',
@@ -552,11 +546,7 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
               );
               break;
             case 1:
-              _irA(
-                InventarioScreen(
-                  usuarioId: widget.usuarioId,
-                ),
-              );
+              _irA(InventarioScreen(usuarioId: widget.usuarioId));
               break;
             case 3:
               _irA(const HistorialScreen());
@@ -572,10 +562,7 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
       padding: const EdgeInsets.only(bottom: 9),
       child: Text(
         texto,
-        style: const TextStyle(
-          fontSize: 15,
-          fontWeight: FontWeight.bold,
-        ),
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
       ),
     );
   }
@@ -605,26 +592,20 @@ class _MovimientosScreenState extends State<MovimientosScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: BoxDecoration(
-          color: seleccionado
-              ? const Color(0xFF00288E)
-              : Colors.transparent,
+          color: seleccionado ? const Color(0xFF00288E) : Colors.transparent,
           borderRadius: BorderRadius.circular(11),
         ),
         child: Column(
           children: [
             Icon(
               icono,
-              color: seleccionado
-                  ? Colors.white
-                  : const Color(0xFF444653),
+              color: seleccionado ? Colors.white : const Color(0xFF444653),
             ),
             const SizedBox(height: 5),
             Text(
               texto,
               style: TextStyle(
-                color: seleccionado
-                    ? Colors.white
-                    : const Color(0xFF444653),
+                color: seleccionado ? Colors.white : const Color(0xFF444653),
                 fontWeight: FontWeight.bold,
                 fontSize: 12,
               ),

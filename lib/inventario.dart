@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'historial.dart';
 import 'inicio.dart';
 import 'movimientos.dart';
+import 'servicios/api.dart';
 
 const Color azul = Color(0xFF00288E);
 const Color fondoInventario = Color(0xFFFAF8FF);
@@ -14,6 +15,7 @@ const Color fondoInventario = Color(0xFFFAF8FF);
 class ApiException implements Exception {
   final String mensaje;
   const ApiException(this.mensaje);
+
   @override
   String toString() => mensaje;
 }
@@ -111,7 +113,6 @@ class MovimientoInventario {
   double get total => cantidad * costoUnitario;
 }
 
-/// Repositorio compartido: Flutter se comunica con la API Node.
 class InventarioRepositorio {
   InventarioRepositorio._();
 
@@ -120,14 +121,10 @@ class InventarioRepositorio {
     defaultValue: 'http://10.0.2.2:3001',
   );
 
-  static const int administradorId = int.fromEnvironment(
-    'ADMIN_ID',
-    defaultValue: 1,
-  );
-
   static List<Producto> productos = [];
   static List<Categoria> categorias = [];
   static final List<MovimientoInventario> movimientos = [];
+
   static int _consecutivoEntrada = 9022;
   static int _consecutivoSalida = 4413;
 
@@ -144,11 +141,12 @@ class InventarioRepositorio {
 
   static Map<String, String> get _admin => {
     ..._json,
-    'x-usuario-id': administradorId.toString(),
+    'x-usuario-id': (Api.usuarioId ?? 0).toString(),
   };
 
   static dynamic _respuesta(http.Response respuesta) {
     dynamic datos;
+
     try {
       datos = respuesta.body.isEmpty
           ? <String, dynamic>{}
@@ -163,7 +161,9 @@ class InventarioRepositorio {
 
     if (datos is Map) {
       final mensaje = datos['mensaje'] ?? datos['error'];
-      if (mensaje != null) throw ApiException(mensaje.toString());
+      if (mensaje != null) {
+        throw ApiException(mensaje.toString());
+      }
     }
 
     throw ApiException(
@@ -281,6 +281,7 @@ class InventarioRepositorio {
           : http.put(_uri(ruta), headers: _admin, body: cuerpo);
 
       final respuesta = await solicitud.timeout(const Duration(seconds: 15));
+
       final datos = Map<String, dynamic>.from(_respuesta(respuesta) as Map);
 
       return Producto.fromJson(
@@ -296,10 +297,7 @@ class InventarioRepositorio {
   static Future<void> eliminarProducto(Producto producto) async {
     try {
       final respuesta = await http
-          .delete(
-            _uri('/api/productos/${producto.id}'),
-            headers: _admin,
-          )
+          .delete(_uri('/api/productos/${producto.id}'), headers: _admin)
           .timeout(const Duration(seconds: 15));
 
       _respuesta(respuesta);
@@ -322,6 +320,10 @@ class InventarioRepositorio {
   }) async {
     if (producto.id <= 0) {
       throw const ApiException('El producto no tiene un identificador válido.');
+    }
+
+    if (Api.usuarioId == null) {
+      throw const ApiException('Inicia sesión nuevamente.');
     }
 
     try {
@@ -350,7 +352,7 @@ class InventarioRepositorio {
     }
   }
 
-  static MovimientoInventario registrarMovimiento({
+  static Future<MovimientoInventario> registrarMovimiento({
     required Producto producto,
     required bool esEntrada,
     required int cantidad,
@@ -359,7 +361,7 @@ class InventarioRepositorio {
     String referencia = '',
     String destino = '',
     String notas = '',
-  }) {
+  }) async {
     if (!productos.contains(producto)) {
       throw ArgumentError('El producto no pertenece al inventario.');
     }
@@ -376,12 +378,27 @@ class InventarioRepositorio {
       throw StateError('No hay suficiente inventario para esta salida.');
     }
 
+    if (Api.usuarioId == null) {
+      throw const ApiException('Inicia sesión nuevamente.');
+    }
+
     final anterior = producto.stock;
     final nuevo = esEntrada ? anterior + cantidad : anterior - cantidad;
 
     final folio = esEntrada
         ? 'ENT-${_consecutivoEntrada++}'
         : 'SAL-${_consecutivoSalida++}';
+
+    await registrarMovimientoRemoto(
+      producto: producto,
+      esEntrada: esEntrada,
+      cantidad: cantidad,
+      costoUnitario: costoUnitario,
+      folio: folio,
+      referencia: referencia,
+      destino: destino,
+      notas: notas,
+    );
 
     final movimiento = MovimientoInventario(
       folio: folio,
@@ -399,37 +416,22 @@ class InventarioRepositorio {
       notas: notas.trim(),
     );
 
-    producto.stock = nuevo;
-    movimientos.insert(0, movimiento);
+    await cargarInventario();
 
-    unawaited(
-      registrarMovimientoRemoto(
-        producto: producto,
-        esEntrada: esEntrada,
-        cantidad: cantidad,
-        costoUnitario: costoUnitario,
-        folio: folio,
-        referencia: referencia,
-        destino: destino,
-        notas: notas,
-      ).catchError((error) {
-        debugPrint('No se pudo sincronizar el movimiento: $error');
-      }),
-    );
+    movimientos.insert(0, movimiento);
 
     return movimiento;
   }
 
-  static void agregar(Producto producto) => productos.add(producto);
+  static void agregar(Producto producto) {
+    productos.add(producto);
+  }
 }
 
 class InventarioScreen extends StatefulWidget {
   final int usuarioId;
 
-  const InventarioScreen({
-    super.key,
-    required this.usuarioId,
-  });
+  const InventarioScreen({super.key, required this.usuarioId});
 
   @override
   State<InventarioScreen> createState() => _InventarioScreenState();
@@ -437,6 +439,7 @@ class InventarioScreen extends StatefulWidget {
 
 class _InventarioScreenState extends State<InventarioScreen> {
   final buscarController = TextEditingController();
+
   String categoriaSeleccionada = 'Todos';
   bool ordenarPorPrecio = false;
   bool cargando = true;
@@ -448,7 +451,9 @@ class _InventarioScreenState extends State<InventarioScreen> {
   }
 
   Future<void> _cargar() async {
-    if (mounted) setState(() => cargando = true);
+    if (mounted) {
+      setState(() => cargando = true);
+    }
 
     try {
       await InventarioRepositorio.cargarInventario();
@@ -459,14 +464,17 @@ class _InventarioScreenState extends State<InventarioScreen> {
         if (!filtros.contains(categoriaSeleccionada)) {
           categoriaSeleccionada = 'Todos';
         }
+
         cargando = false;
       });
     } on ApiException catch (e) {
       if (!mounted) return;
+
       setState(() => cargando = false);
       _mensaje(e.mensaje);
     } catch (_) {
       if (!mounted) return;
+
       setState(() => cargando = false);
       _mensaje('No fue posible cargar el inventario.');
     }
@@ -514,17 +522,19 @@ class _InventarioScreenState extends State<InventarioScreen> {
     TextEditingController controlador,
     String etiqueta, {
     TextInputType? teclado,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: TextField(
-      controller: controlador,
-      keyboardType: teclado,
-      decoration: InputDecoration(
-        labelText: etiqueta,
-        border: const OutlineInputBorder(),
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        controller: controlador,
+        keyboardType: teclado,
+        decoration: InputDecoration(
+          labelText: etiqueta,
+          border: const OutlineInputBorder(),
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Future<void> agregarProducto() => _formularioProducto();
 
@@ -533,6 +543,7 @@ class _InventarioScreenState extends State<InventarioScreen> {
 
   Future<void> _formularioProducto({Producto? producto}) async {
     final esEdicion = producto != null;
+
     final nombre = TextEditingController(text: producto?.nombre ?? '');
     final sku = TextEditingController(text: producto?.sku ?? '');
     final detalle = TextEditingController(text: producto?.detalle ?? '');
@@ -544,7 +555,9 @@ class _InventarioScreenState extends State<InventarioScreen> {
     Categoria? categoria;
 
     for (final item in InventarioRepositorio.categorias) {
-      if (item.id == producto?.categoriaId) categoria = item;
+      if (item.id == producto?.categoriaId) {
+        categoria = item;
+      }
     }
 
     categoria ??= InventarioRepositorio.categorias.isEmpty
@@ -553,134 +566,171 @@ class _InventarioScreenState extends State<InventarioScreen> {
 
     var guardando = false;
 
-    await showDialog<void>(
-      context: context,
-      builder: (contextoDialogo) => StatefulBuilder(
-        builder: (contextoDialogo, actualizarDialogo) => AlertDialog(
-          title: Text(esEdicion ? 'Editar producto' : 'Nuevo producto'),
-          content: SingleChildScrollView(
-            child: Column(
-              children: [
-                _campo(nombre, 'Nombre del producto'),
-                _campo(sku, 'SKU'),
-                if (esEdicion) _campo(detalle, 'Descripción'),
-                _campo(
-                  precio,
-                  'Precio',
-                  teclado: const TextInputType.numberWithOptions(decimal: true),
-                ),
-                _campo(
-                  stock,
-                  esEdicion ? 'Existencias' : 'Cantidad inicial',
-                  teclado: TextInputType.number,
-                ),
-                DropdownButtonFormField<Categoria>(
-                  value: categoria,
-                  isExpanded: true,
-                  hint: const Text('No hay categorías registradas'),
-                  decoration: const InputDecoration(
-                    labelText: 'Categoría',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: InventarioRepositorio.categorias
-                      .map(
-                        (e) => DropdownMenuItem(
-                          value: e,
-                          child: Text(e.nombre),
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (contextoDialogo) {
+          return StatefulBuilder(
+            builder: (contextoDialogo, actualizarDialogo) {
+              return AlertDialog(
+                title: Text(esEdicion ? 'Editar producto' : 'Nuevo producto'),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _campo(nombre, 'Nombre del producto'),
+                      _campo(sku, 'SKU'),
+                      if (esEdicion) _campo(detalle, 'Descripción'),
+                      _campo(
+                        precio,
+                        'Precio',
+                        teclado: const TextInputType.numberWithOptions(
+                          decimal: true,
                         ),
-                      )
-                      .toList(),
-                  onChanged: InventarioRepositorio.categorias.isEmpty
-                      ? null
-                      : (valor) => actualizarDialogo(() => categoria = valor),
+                      ),
+                      _campo(
+                        stock,
+                        esEdicion ? 'Existencias' : 'Cantidad inicial',
+                        teclado: TextInputType.number,
+                      ),
+                      DropdownButtonFormField<Categoria>(
+                        initialValue: categoria,
+                        isExpanded: true,
+                        hint: const Text('No hay categorías registradas'),
+                        decoration: const InputDecoration(
+                          labelText: 'Categoría',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: InventarioRepositorio.categorias
+                            .map(
+                              (e) => DropdownMenuItem<Categoria>(
+                                value: e,
+                                child: Text(e.nombre),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: InventarioRepositorio.categorias.isEmpty
+                            ? null
+                            : (valor) {
+                                actualizarDialogo(() {
+                                  categoria = valor;
+                                });
+                              },
+                      ),
+                    ],
+                  ),
                 ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: guardando
-                  ? null
-                  : () => Navigator.pop(contextoDialogo),
-              child: const Text('Cancelar'),
-            ),
-            ElevatedButton(
-              onPressed: guardando
-                  ? null
-                  : () async {
-                      final precioIngresado = double.tryParse(precio.text);
-                      final stockIngresado = int.tryParse(stock.text);
+                actions: [
+                  TextButton(
+                    onPressed: guardando
+                        ? null
+                        : () {
+                            Navigator.of(contextoDialogo).pop();
+                          },
+                    child: const Text('Cancelar'),
+                  ),
+                  ElevatedButton(
+                    onPressed: guardando
+                        ? null
+                        : () async {
+                            final precioIngresado = double.tryParse(
+                              precio.text,
+                            );
+                            final stockIngresado = int.tryParse(stock.text);
 
-                      if (nombre.text.trim().isEmpty ||
-                          sku.text.trim().isEmpty ||
-                          precioIngresado == null ||
-                          precioIngresado < 0 ||
-                          stockIngresado == null ||
-                          stockIngresado < 0 ||
-                          categoria == null) {
-                        _mensaje(
-                          categoria == null
-                              ? 'Primero registra una categoría en la API.'
-                              : 'Revisa los datos ingresados.',
-                        );
-                        return;
-                      }
+                            if (nombre.text.trim().isEmpty ||
+                                sku.text.trim().isEmpty ||
+                                precioIngresado == null ||
+                                precioIngresado < 0 ||
+                                stockIngresado == null ||
+                                stockIngresado < 0 ||
+                                categoria == null) {
+                              _mensaje(
+                                categoria == null
+                                    ? 'Primero registra una categoría en la API.'
+                                    : 'Revisa los datos ingresados.',
+                              );
+                              return;
+                            }
 
-                      actualizarDialogo(() => guardando = true);
+                            final categoriaValidada = categoria!;
 
-                      try {
-                        if (esEdicion) {
-                          await InventarioRepositorio.actualizarProducto(
-                            producto: producto!,
-                            sku: sku.text.trim(),
-                            nombre: nombre.text.trim(),
-                            detalle: detalle.text.trim(),
-                            precio: precioIngresado,
-                            existencias: stockIngresado,
-                            categoriaId: categoria!.id,
-                          );
-                        } else {
-                          await InventarioRepositorio.crearProducto(
-                            sku: sku.text.trim(),
-                            nombre: nombre.text.trim(),
-                            precio: precioIngresado,
-                            existencias: stockIngresado,
-                            categoriaId: categoria!.id,
-                          );
-                        }
+                            actualizarDialogo(() {
+                              guardando = true;
+                            });
 
-                        await InventarioRepositorio.cargarInventario();
+                            try {
+                              if (esEdicion) {
+                                await InventarioRepositorio.actualizarProducto(
+                                  producto: producto,
+                                  sku: sku.text.trim(),
+                                  nombre: nombre.text.trim(),
+                                  detalle: detalle.text.trim(),
+                                  precio: precioIngresado,
+                                  existencias: stockIngresado,
+                                  categoriaId: categoriaValidada.id,
+                                );
+                              } else {
+                                await InventarioRepositorio.crearProducto(
+                                  sku: sku.text.trim(),
+                                  nombre: nombre.text.trim(),
+                                  precio: precioIngresado,
+                                  existencias: stockIngresado,
+                                  categoriaId: categoriaValidada.id,
+                                );
+                              }
 
-                        if (!mounted) return;
+                              await InventarioRepositorio.cargarInventario();
 
-                        Navigator.pop(contextoDialogo);
-                        setState(() {});
+                              if (!mounted || !contextoDialogo.mounted) {
+                                return;
+                              }
 
-                        _mensaje(
-                          esEdicion
-                              ? 'Producto actualizado correctamente.'
-                              : '${nombre.text.trim()} agregado al inventario.',
-                        );
-                      } on ApiException catch (e) {
-                        actualizarDialogo(() => guardando = false);
-                        _mensaje(e.mensaje);
-                      } catch (_) {
-                        actualizarDialogo(() => guardando = false);
-                        _mensaje('No fue posible guardar el producto.');
-                      }
-                    },
-              child: Text(guardando ? 'Guardando...' : 'Guardar'),
-            ),
-          ],
-        ),
-      ),
-    );
+                              Navigator.of(contextoDialogo).pop();
 
-    nombre.dispose();
-    sku.dispose();
-    detalle.dispose();
-    precio.dispose();
-    stock.dispose();
+                              setState(() {});
+
+                              _mensaje(
+                                esEdicion
+                                    ? 'Producto actualizado correctamente.'
+                                    : '${nombre.text.trim()} agregado al inventario.',
+                              );
+                            } on ApiException catch (e) {
+                              if (contextoDialogo.mounted) {
+                                actualizarDialogo(() {
+                                  guardando = false;
+                                });
+                              }
+
+                              _mensaje(e.mensaje);
+                            } catch (e, stackTrace) {
+                              debugPrint('Error al guardar producto: $e');
+                              debugPrintStack(stackTrace: stackTrace);
+
+                              if (contextoDialogo.mounted) {
+                                actualizarDialogo(() {
+                                  guardando = false;
+                                });
+                              }
+
+                              _mensaje('No fue posible guardar el producto.');
+                            }
+                          },
+                    child: Text(guardando ? 'Guardando...' : 'Guardar'),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      nombre.dispose();
+      sku.dispose();
+      detalle.dispose();
+      precio.dispose();
+      stock.dispose();
+    }
   }
 
   Future<void> _eliminarProducto(Producto producto) async {
@@ -691,11 +741,15 @@ class _InventarioScreenState extends State<InventarioScreen> {
         content: Text('¿Deseas eliminar ${producto.nombre} del inventario?'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(contextoDialogo, false),
+            onPressed: () {
+              Navigator.pop(contextoDialogo, false);
+            },
             child: const Text('Cancelar'),
           ),
           ElevatedButton(
-            onPressed: () => Navigator.pop(contextoDialogo, true),
+            onPressed: () {
+              Navigator.pop(contextoDialogo, true);
+            },
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.red,
               foregroundColor: Colors.white,
@@ -717,8 +771,10 @@ class _InventarioScreenState extends State<InventarioScreen> {
       setState(() {});
       _mensaje('Producto eliminado correctamente.');
     } on ApiException catch (e) {
+      if (!mounted) return;
       _mensaje(e.mensaje);
     } catch (_) {
+      if (!mounted) return;
       _mensaje('No fue posible eliminar el producto.');
     }
   }
@@ -737,7 +793,9 @@ class _InventarioScreenState extends State<InventarioScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(contextoDialogo),
+            onPressed: () {
+              Navigator.pop(contextoDialogo);
+            },
             child: const Text('Cerrar'),
           ),
           TextButton(
@@ -774,11 +832,10 @@ class _InventarioScreenState extends State<InventarioScreen> {
   }
 
   void _mensaje(String mensaje) {
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(mensaje)),
-      );
-    }
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(mensaje)));
   }
 
   void _verPerfil() {
@@ -821,10 +878,7 @@ class _InventarioScreenState extends State<InventarioScreen> {
   }
 
   void _irA(Widget pantalla) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => pantalla),
-    );
+    Navigator.push(context, MaterialPageRoute(builder: (_) => pantalla));
   }
 
   @override
@@ -883,8 +937,11 @@ class _InventarioScreenState extends State<InventarioScreen> {
                               ? Colors.white
                               : Colors.black87,
                         ),
-                        onSelected: (_) =>
-                            setState(() => categoriaSeleccionada = categoria),
+                        onSelected: (_) {
+                          setState(() {
+                            categoriaSeleccionada = categoria;
+                          });
+                        },
                       ),
                     ),
                   )
@@ -902,8 +959,11 @@ class _InventarioScreenState extends State<InventarioScreen> {
                   ),
                 ),
                 TextButton.icon(
-                  onPressed: () =>
-                      setState(() => ordenarPorPrecio = !ordenarPorPrecio),
+                  onPressed: () {
+                    setState(() {
+                      ordenarPorPrecio = !ordenarPorPrecio;
+                    });
+                  },
                   icon: const Icon(Icons.sort),
                   label: Text(ordenarPorPrecio ? 'Precio' : 'Stock'),
                 ),
@@ -914,130 +974,134 @@ class _InventarioScreenState extends State<InventarioScreen> {
             child: cargando
                 ? const Center(child: CircularProgressIndicator())
                 : productosFiltrados.isEmpty
-                    ? const Center(child: Text('No se encontraron productos'))
-                    : RefreshIndicator(
-                        onRefresh: _cargar,
-                        child: ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                          itemCount: productosFiltrados.length,
-                          itemBuilder: (context, index) {
-                            final producto = productosFiltrados[index];
-                            final critico = producto.stock <= 3;
+                ? const Center(child: Text('No se encontraron productos'))
+                : RefreshIndicator(
+                    onRefresh: _cargar,
+                    child: ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      itemCount: productosFiltrados.length,
+                      itemBuilder: (context, index) {
+                        final producto = productosFiltrados[index];
+                        final critico = producto.stock <= 3;
 
-                            return Card(
-                              color: Colors.white,
-                              margin: const EdgeInsets.only(bottom: 12),
-                              elevation: 1,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(15),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(15),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                        return Card(
+                          color: Colors.white,
+                          margin: const EdgeInsets.only(bottom: 12),
+                          elevation: 1,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(15),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(15),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
                                   children: [
-                                    Row(
-                                      children: [
-                                        Container(
-                                          width: 48,
-                                          height: 48,
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFE2E7FF),
-                                            borderRadius: BorderRadius.circular(12),
-                                          ),
-                                          child: const Icon(
-                                            Icons.devices,
-                                            color: azul,
-                                            size: 27,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                producto.nombre,
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 15,
-                                                ),
-                                              ),
-                                              Text(
-                                                producto.detalle,
-                                                style: const TextStyle(
-                                                  color: Color(0xFF444653),
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        IconButton(
-                                          onPressed: () => _detalle(producto),
-                                          icon: const Icon(Icons.info_outline),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 15),
-                                    Text(
-                                      'SKU: ${producto.sku}',
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: Color(0xFF444653),
+                                    Container(
+                                      width: 48,
+                                      height: 48,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFE2E7FF),
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: const Icon(
+                                        Icons.devices,
+                                        color: azul,
+                                        size: 27,
                                       ),
                                     ),
-                                    const SizedBox(height: 10),
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Text(
-                                          '\$${producto.precio.toStringAsFixed(2)}',
-                                          style: const TextStyle(
-                                            color: azul,
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 18,
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            producto.nombre,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 15,
+                                            ),
                                           ),
-                                        ),
-                                        Text(
-                                          'Stock: ${producto.stock}',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
+                                          Text(
+                                            producto.detalle,
+                                            style: const TextStyle(
+                                              color: Color(0xFF444653),
+                                              fontSize: 12,
+                                            ),
                                           ),
-                                        ),
-                                        Text(
-                                          critico ? 'Crítico' : 'Disponible',
-                                          style: TextStyle(
-                                            color: critico
-                                                ? Colors.red
-                                                : Colors.green,
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 12,
-                                          ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                    const SizedBox(height: 12),
-                                    SizedBox(
-                                      width: double.infinity,
-                                      child: ElevatedButton(
-                                        onPressed: () => _detalle(producto),
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: azul,
-                                          foregroundColor: Colors.white,
-                                        ),
-                                        child: const Text('Detalle'),
+                                    IconButton(
+                                      onPressed: () {
+                                        _detalle(producto);
+                                      },
+                                      icon: const Icon(Icons.info_outline),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 15),
+                                Text(
+                                  'SKU: ${producto.sku}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFF444653),
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      '\$${producto.precio.toStringAsFixed(2)}',
+                                      style: const TextStyle(
+                                        color: azul,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 18,
+                                      ),
+                                    ),
+                                    Text(
+                                      'Stock: ${producto.stock}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    Text(
+                                      critico ? 'Crítico' : 'Disponible',
+                                      style: TextStyle(
+                                        color: critico
+                                            ? Colors.red
+                                            : Colors.green,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 12,
                                       ),
                                     ),
                                   ],
                                 ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
+                                const SizedBox(height: 12),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: ElevatedButton(
+                                    onPressed: () {
+                                      _detalle(producto);
+                                    },
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: azul,
+                                      foregroundColor: Colors.white,
+                                    ),
+                                    child: const Text('Detalle'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
           ),
         ],
       ),
@@ -1054,10 +1118,7 @@ class _InventarioScreenState extends State<InventarioScreen> {
         selectedItemColor: azul,
         unselectedItemColor: const Color(0xFF444653),
         items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.dashboard),
-            label: 'Inicio',
-          ),
+          BottomNavigationBarItem(icon: Icon(Icons.dashboard), label: 'Inicio'),
           BottomNavigationBarItem(
             icon: Icon(Icons.inventory),
             label: 'Inventario',
