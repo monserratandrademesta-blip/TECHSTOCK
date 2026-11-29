@@ -107,197 +107,21 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> mostrarRegistro() async {
-    final nombreController = TextEditingController();
-    final correoController = TextEditingController();
-    final passwordRegistroController = TextEditingController();
-    final confirmarController = TextEditingController();
-
-    bool registrando = false;
-    bool mostrarRegistroPassword = false;
-
-    await showDialog(
+    final cuentaCreada = await showDialog<bool>(
       context: context,
-      barrierDismissible: !registrando,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, actualizarDialogo) {
-            return AlertDialog(
-              title: const Text(
-                'Crear cuenta',
-                style: TextStyle(
-                  color: Color(0xFF00288E),
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text('Regístrate como nuevo cliente'),
-                    const SizedBox(height: 18),
-                    TextField(
-                      controller: nombreController,
-                      decoration: const InputDecoration(
-                        labelText: 'Nombre completo',
-                        prefixIcon: Icon(Icons.person_outline),
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: correoController,
-                      keyboardType: TextInputType.emailAddress,
-                      decoration: const InputDecoration(
-                        labelText: 'Correo electrónico',
-                        prefixIcon: Icon(Icons.email_outlined),
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: passwordRegistroController,
-                      obscureText: !mostrarRegistroPassword,
-                      decoration: const InputDecoration(
-                        labelText: 'Contraseña',
-                        prefixIcon: Icon(Icons.lock_outline),
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: confirmarController,
-                      obscureText: !mostrarRegistroPassword,
-                      decoration: const InputDecoration(
-                        labelText: 'Confirmar contraseña',
-                        prefixIcon: Icon(Icons.lock_outline),
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () {
-                        actualizarDialogo(() {
-                          mostrarRegistroPassword =
-                              !mostrarRegistroPassword;
-                        });
-                      },
-                      child: Text(
-                        mostrarRegistroPassword
-                            ? 'Ocultar contraseñas'
-                            : 'Mostrar contraseñas',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: registrando
-                      ? null
-                      : () => Navigator.pop(dialogContext),
-                  child: const Text('Cancelar'),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF00288E),
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: registrando
-                      ? null
-                      : () async {
-                          final nombre = nombreController.text.trim();
-                          final correo =
-                              correoController.text.trim().toLowerCase();
-                          final password =
-                              passwordRegistroController.text;
-                          final confirmar = confirmarController.text;
-
-                          if (nombre.isEmpty ||
-                              correo.isEmpty ||
-                              password.isEmpty ||
-                              confirmar.isEmpty) {
-                            mostrarMensaje('Completa todos los campos');
-                            return;
-                          }
-
-                          if (!correo.contains('@') ||
-                              !correo.contains('.')) {
-                            mostrarMensaje('Ingresa un correo válido');
-                            return;
-                          }
-
-                          if (password.length < 6) {
-                            mostrarMensaje(
-                              'La contraseña debe tener al menos 6 caracteres',
-                            );
-                            return;
-                          }
-
-                          if (password != confirmar) {
-                            mostrarMensaje(
-                              'Las contraseñas no coinciden',
-                            );
-                            return;
-                          }
-
-                          actualizarDialogo(() {
-                            registrando = true;
-                          });
-
-                          try {
-                            await Api.registrar(
-                              nombre: nombre,
-                              correo: correo,
-                              password: password,
-                            );
-
-                            if (!mounted) return;
-
-                            Navigator.pop(dialogContext);
-
-                            setState(() {
-                              rolSeleccionado = 2;
-                              usuarioController.clear();
-                              passwordController.clear();
-                            });
-
-                            mostrarMensaje(
-                              'Cuenta creada. Ahora puedes iniciar sesión.',
-                            );
-                          } catch (e) {
-                            actualizarDialogo(() {
-                              registrando = false;
-                            });
-
-                            mostrarMensaje(
-                              e.toString().replaceFirst(
-                                'Exception: ',
-                                '',
-                              ),
-                            );
-                          }
-                        },
-                  child: registrando
-                      ? const SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2,
-                          ),
-                        )
-                      : const Text('Registrarme'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      barrierDismissible: false,
+      builder: (_) => const _RegistroDialog(),
     );
 
-    nombreController.dispose();
-    correoController.dispose();
-    passwordRegistroController.dispose();
-    confirmarController.dispose();
+    if (cuentaCreada == true && mounted) {
+      setState(() {
+        rolSeleccionado = 2;
+        usuarioController.clear();
+        passwordController.clear();
+      });
+
+      mostrarMensaje('Cuenta creada. Ahora puedes iniciar sesión.');
+    }
   }
 
   void mostrarMensaje(String mensaje) {
@@ -495,6 +319,205 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Diálogo de registro de clientes.
+///
+/// Es un StatefulWidget propio para que los controladores se creen y se
+/// destruyan junto con el diálogo (en su propio dispose), y no mientras la
+/// animación de cierre todavía los está usando.
+class _RegistroDialog extends StatefulWidget {
+  const _RegistroDialog();
+
+  @override
+  State<_RegistroDialog> createState() => _RegistroDialogState();
+}
+
+class _RegistroDialogState extends State<_RegistroDialog> {
+  final nombreController = TextEditingController();
+  final correoController = TextEditingController();
+  final passwordController = TextEditingController();
+  final confirmarController = TextEditingController();
+
+  bool registrando = false;
+  bool mostrarPassword = false;
+  String? error;
+
+  @override
+  void dispose() {
+    nombreController.dispose();
+    correoController.dispose();
+    passwordController.dispose();
+    confirmarController.dispose();
+    super.dispose();
+  }
+
+  Future<void> registrar() async {
+    final nombre = nombreController.text.trim();
+    final correo = correoController.text.trim().toLowerCase();
+    final password = passwordController.text;
+    final confirmar = confirmarController.text;
+
+    if (nombre.isEmpty ||
+        correo.isEmpty ||
+        password.isEmpty ||
+        confirmar.isEmpty) {
+      setState(() => error = 'Completa todos los campos');
+      return;
+    }
+
+    if (!correo.contains('@') || !correo.contains('.')) {
+      setState(() => error = 'Ingresa un correo válido');
+      return;
+    }
+
+    if (password.length < 6) {
+      setState(() => error = 'La contraseña debe tener al menos 6 caracteres');
+      return;
+    }
+
+    if (password != confirmar) {
+      setState(() => error = 'Las contraseñas no coinciden');
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+
+    setState(() {
+      registrando = true;
+      error = null;
+    });
+
+    try {
+      await Api.registrar(
+        nombre: nombre,
+        correo: correo,
+        password: password,
+      );
+
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        registrando = false;
+        error = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !registrando,
+      child: AlertDialog(
+        title: const Text(
+          'Crear cuenta',
+          style: TextStyle(
+            color: Color(0xFF00288E),
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Regístrate como nuevo cliente'),
+              const SizedBox(height: 18),
+              TextField(
+                controller: nombreController,
+                enabled: !registrando,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Nombre completo',
+                  prefixIcon: Icon(Icons.person_outline),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: correoController,
+                enabled: !registrando,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(
+                  labelText: 'Correo electrónico',
+                  prefixIcon: Icon(Icons.email_outlined),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: passwordController,
+                enabled: !registrando,
+                obscureText: !mostrarPassword,
+                decoration: const InputDecoration(
+                  labelText: 'Contraseña',
+                  prefixIcon: Icon(Icons.lock_outline),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: confirmarController,
+                enabled: !registrando,
+                obscureText: !mostrarPassword,
+                decoration: const InputDecoration(
+                  labelText: 'Confirmar contraseña',
+                  prefixIcon: Icon(Icons.lock_outline),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              TextButton(
+                onPressed: () {
+                  setState(() => mostrarPassword = !mostrarPassword);
+                },
+                child: Text(
+                  mostrarPassword
+                      ? 'Ocultar contraseñas'
+                      : 'Mostrar contraseñas',
+                ),
+              ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    error!,
+                    style: const TextStyle(
+                      color: Colors.red,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: registrando ? null : () => Navigator.of(context).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF00288E),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: registrando ? null : registrar,
+            child: registrando
+                ? const SizedBox(
+                    height: 20,
+                    width: 20,
+                    child: CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 2,
+                    ),
+                  )
+                : const Text('Registrarme'),
+          ),
+        ],
       ),
     );
   }
